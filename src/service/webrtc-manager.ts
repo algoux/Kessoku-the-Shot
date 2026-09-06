@@ -97,6 +97,21 @@ export default class WebRTCManager {
     this.trackIdtoProducer.set(trackId, trackIdtoProducers);
   }
 
+  /**
+   * 用新的视频轨道替换已发布的 producer 上的旧轨道。
+   *
+   * 摄像头热切换后 MediaStream 实例不变但 track 是新对象，旧 track 已经 stop。
+   * 不替换的话 producer 仍绑在已停止的轨道上，导播端画面会停在切换前的最后一帧。
+   */
+  async replaceVideoTrack(track: MediaStreamTrack) {
+    for (const producer of this.producers.values()) {
+      if (producer.closed || producer.kind !== 'video') {
+        continue;
+      }
+      await producer.replaceTrack({ track });
+    }
+  }
+
   closeProducers() {
     for (const producer of this.producers.values()) {
       if (!producer.closed) {

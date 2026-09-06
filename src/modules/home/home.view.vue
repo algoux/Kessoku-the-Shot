@@ -136,6 +136,11 @@ export default class HomeView extends Vue {
   async switchCamera(deviceId: string) {
     if (this.isReady) return;
     await this.mediaDeviceManager.switchCamera(deviceId);
+    this.syncDeviceState();
+  }
+
+  private syncDeviceState() {
+    this.availableCameras = this.mediaDeviceManager.getDevices();
     this.currentDevice = this.mediaDeviceManager.getCurrentDevice();
     this.capabilities = this.mediaDeviceManager.getCapabilities();
     this.settings = this.mediaDeviceManager.getCurrentSettings();
@@ -188,13 +193,19 @@ export default class HomeView extends Vue {
   }
 
   private async initializeMediaDevices() {
+    // 设备热切换（含插拔自动接管）后同步 UI 状态，并把新轨道换到推流侧
+    this.mediaDeviceManager.onVideoTrackChanged = async (track) => {
+      this.syncDeviceState();
+      await this.webrtcManager.replaceVideoTrack(track);
+    };
+    this.mediaDeviceManager.onDeviceLost = () => {
+      this.loadCameraSuccess = false;
+      showNotify({ type: 'danger', message: '摄像头已断开' });
+    };
+
     await this.mediaDeviceManager.init();
-    this.availableCameras = this.mediaDeviceManager.getDevices();
-    this.currentDevice = this.mediaDeviceManager.getCurrentDevice();
     this.stream = await this.mediaDeviceManager.start();
-    this.capabilities = this.mediaDeviceManager.getCapabilities();
-    this.settings = this.mediaDeviceManager.getCurrentSettings();
-    this.resolutionList = this.mediaDeviceManager.getResolutionList();
+    this.syncDeviceState();
   }
 
   private async refreshCameraSettingsAfterOrientationChange() {
