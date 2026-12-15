@@ -22,6 +22,15 @@ export default class MediaDeviceManager {
   };
   private resolutionList: Resolution[] = null;
 
+  /**
+   * 视频轨道被替换后的回调。
+   * MediaStream 实例不变，但 track 是新对象，推流侧需要用它替换 producer 上已停止的旧轨道。
+   */
+  onVideoTrackChanged: ((track: MediaStreamTrack) => void | Promise<void>) | null = null;
+
+  /** 摄像头彻底不可用（无设备或接管失败）时的回调 */
+  onDeviceLost: ((error: Error) => void) | null = null;
+
   constructor() {
     navigator.mediaDevices.addEventListener('devicechange', this.handleDeviceChange);
   }
@@ -123,6 +132,8 @@ export default class MediaDeviceManager {
       this.stream?.addTrack(newTrack);
       this.videoTrack = newTrack;
       this.updateTrackState();
+
+      await this.onVideoTrackChanged?.(newTrack);
     }
   }
 
@@ -143,18 +154,28 @@ export default class MediaDeviceManager {
     this.videoTrack = null;
   }
 
-  /** 更新设备列表 */
+  /** 设备插拔时更新设备列表，并在当前摄像头失效时自动接管 */
   private handleDeviceChange = async () => {
     await this.updateCameraList();
 
-    // 当前设备被拔出，自动切换到第一个
-    if (this.currentDeviceId && !this.devices.some((d) => d.deviceId === this.currentDeviceId)) {
-      this.currentDeviceId = this.devices[0]?.deviceId || null;
-      if (this.currentDeviceId) {
-        await this.switchCamera(this.currentDeviceId);
+    // devicechange 是事件回调，抛异常没有调用方能接住，异常一律通过 onDeviceLost 上报
+    try {
+      if (this.devices.length === 0) {
+        this.currentDeviceId = null;
+        throw new Error('未检测到摄像头设备');
       }
-    } else {
-      throw new Error('未检测到摄像头设备');
+
+      // 当前设备仍在列表中，无需接管
+      if (this.currentDeviceId && this.devices.some((d) => d.deviceId === this.currentDeviceId)) {
+        return;
+      }
+
+      // 当前设备被拔出，自动接管到第一个可用摄像头。
+      // 这里不能先给 currentDeviceId 赋值，否则 switchCamera 会因为 id 相同直接返回，接管不会真正发生。
+      await this.switchCamera(this.devices[0].deviceId);
+    } catch (error) {
+      console.error('Handling device change failed:', error);
+      this.onDeviceLost?.(error instanceof Error ? error : new Error(String(error)));
     }
   };
 
